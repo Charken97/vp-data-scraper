@@ -5,7 +5,7 @@ Only documents that pass the drawing pattern filter will be downloaded and store
 """
 
 import scrapy
-from itemloaders.processors import TakeFirst, MapCompose
+from itemloaders.processors import MapCompose, TakeFirst
 
 from ..utils.text_cleaner import clean_text
 
@@ -25,6 +25,14 @@ class DocumentItem(scrapy.Item):
         input_processor=MapCompose(clean_text),
         output_processor=TakeFirst(),
     )
+    document_title = scrapy.Field(
+        input_processor=MapCompose(clean_text),
+        output_processor=TakeFirst(),
+    )
+    description = scrapy.Field(
+        input_processor=MapCompose(clean_text),
+        output_processor=TakeFirst(),
+    )
 
     # Parent application reference
     application_reference = scrapy.Field(output_processor=TakeFirst())
@@ -34,6 +42,8 @@ class DocumentItem(scrapy.Item):
     document_type = scrapy.Field(output_processor=TakeFirst())  # floor_plan, elevation, etc.
     matches_pattern = scrapy.Field()  # Boolean - passed drawing filter
     matched_patterns = scrapy.Field()  # List of patterns that matched
+    solar_relevance = scrapy.Field()  # direct_solar, potentially_relevant, not_relevant, duplicate
+    selection_reason = scrapy.Field()
 
     # Download state (set by PDFDownloadPipeline)
     local_path = scrapy.Field()  # Temp file path after download

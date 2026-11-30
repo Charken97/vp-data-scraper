@@ -191,6 +191,9 @@ class LLMApplicationFilterPipeline:
         if not isinstance(item, PlanningApplicationItem):
             return item
 
+        if getattr(spider, "skip_application_filters", False):
+            return item
+
         # Skip if filter is disabled - passes through without rejection
         if not self.enabled:
             return item

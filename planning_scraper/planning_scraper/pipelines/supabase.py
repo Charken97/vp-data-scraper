@@ -78,6 +78,10 @@ class SupabasePipeline:
 
     def open_spider(self, spider):
         """Initialize Supabase client when spider opens."""
+        if getattr(spider, "is_city_of_london_test", False):
+            self.logger.info("Supabase storage disabled for the City of London local test")
+            return
+
         spider.logger.info("=" * 60)
         spider.logger.info("SUPABASE CONFIGURATION")
         spider.logger.info("=" * 60)
@@ -112,6 +116,9 @@ class SupabasePipeline:
 
         Applications are held pending; documents trigger storage.
         """
+        if getattr(spider, "is_city_of_london_test", False):
+            return item
+
         if isinstance(item, PlanningApplicationItem):
             return self._handle_application(item)
         elif isinstance(item, DocumentItem):

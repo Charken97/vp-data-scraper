@@ -18,6 +18,7 @@ dependencies = [
     "brotli>=1.2.0",
     "scrapy-playwright>=0.0.44",
     "aiohttp>=3.9",
+    "pypdf>=7.1.1",
 ]
 
 [project.optional-dependencies]

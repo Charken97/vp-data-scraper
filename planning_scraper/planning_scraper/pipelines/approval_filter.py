@@ -106,6 +106,9 @@ class ApprovalStatusFilterPipeline:
         if not isinstance(item, PlanningApplicationItem):
             return item
 
+        if getattr(spider, "skip_application_filters", False):
+            return item
+
         # Skip if filter is disabled
         if not self.enabled:
             return item

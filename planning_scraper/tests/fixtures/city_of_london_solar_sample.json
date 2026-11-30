@@ -1,0 +1,93 @@
+{
+  "simulated": true,
+  "council": "city_of_london",
+  "applications": [
+    {
+      "application_reference": "SIM-2025-001",
+      "documents": [
+        {
+          "title": "Proposed solar PV array layout",
+          "description": "Roof-mounted solar PV array.",
+          "document_type": "Proposed Plan",
+          "url": "https://example.invalid/SIM-2025-001/solar-layout"
+        },
+        {
+          "title": "Energy Statement",
+          "description": "Photovoltaic panels provide renewable electricity.",
+          "document_type": "Energy Statement",
+          "url": "https://example.invalid/SIM-2025-001/energy-statement"
+        },
+        {
+          "title": "Roof Plan",
+          "description": "",
+          "document_type": "Roof Plan",
+          "url": "https://example.invalid/SIM-2025-001/roof-plan"
+        },
+        {
+          "title": "Proposed solar PV array layout",
+          "description": "Roof-mounted solar PV array.",
+          "document_type": "Proposed Plan",
+          "url": "https://example.invalid/SIM-2025-001/solar-layout"
+        },
+        {
+          "title": "Solar shading analysis",
+          "description": "Daylight impacts and solar shading.",
+          "document_type": "Environmental Report",
+          "url": "https://example.invalid/SIM-2025-001/shading"
+        }
+      ]
+    },
+    {
+      "application_reference": "SIM-2025-002",
+      "documents": [
+        {
+          "title": "Sustainability Statement",
+          "description": "The proposal includes PV panels on the south roof.",
+          "document_type": "Sustainability Statement",
+          "url": "https://example.invalid/SIM-2025-002/sustainability"
+        },
+        {
+          "title": "Design and Access Statement",
+          "description": "",
+          "document_type": "Design and Access Statement",
+          "url": "https://example.invalid/SIM-2025-002/design-access"
+        },
+        {
+          "title": "Solar gain study",
+          "description": "Modelling passive solar gain in office spaces.",
+          "document_type": "Energy Assessment",
+          "url": "https://example.invalid/SIM-2025-002/solar-gain"
+        },
+        {
+          "title": "Solar control glazing schedule",
+          "description": "Glazing specification for solar control.",
+          "document_type": "Window Schedule",
+          "url": "https://example.invalid/SIM-2025-002/glazing"
+        }
+      ]
+    },
+    {
+      "application_reference": "SIM-2025-003",
+      "documents": [
+        {
+          "title": "Renewable Energy Statement",
+          "description": "",
+          "document_type": "Supporting Statement",
+          "url": "https://example.invalid/SIM-2025-003/renewables"
+        },
+        {
+          "title": "Roof Plan",
+          "description": "Roof arrangement, equipment locations not specified.",
+          "document_type": "Plan",
+          "url": "https://example.invalid/SIM-2025-003/roof-plan"
+        },
+        {
+          "title": "Committee minutes",
+          "description": "Meeting record.",
+          "document_type": "Minutes",
+          "url": "https://example.invalid/SIM-2025-003/minutes"
+        }
+      ]
+    }
+  ]
+}

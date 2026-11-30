@@ -45,7 +45,7 @@ class PDFCompressPipeline:
         self.threshold = threshold
         self.target_dpi = target_dpi
         self.logger = logging.getLogger(__name__)
-        self.gs_available = self._check_ghostscript()
+        self.gs_available = False
         self.stats = {
             "total_processed": 0,
             "compressed": 0,
@@ -53,6 +53,12 @@ class PDFCompressPipeline:
             "failed": 0,
             "bytes_saved": 0,
         }
+
+    def open_spider(self, spider):
+        if getattr(spider, "is_city_of_london_test", False):
+            self.logger.info("PDF compression disabled for the City of London local test")
+            return
+        self.gs_available = self._check_ghostscript()
 
     @classmethod
     def from_crawler(cls, crawler):
@@ -95,6 +101,9 @@ class PDFCompressPipeline:
         """
         # Only process DocumentItems
         if not isinstance(item, DocumentItem):
+            return item
+
+        if getattr(spider, "is_city_of_london_test", False):
             return item
 
         # Only process successfully downloaded items

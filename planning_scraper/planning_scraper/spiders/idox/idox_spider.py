@@ -10,23 +10,22 @@ Flow:
 """
 
 from datetime import datetime, timedelta
-from typing import Optional, Dict, Any
-from urllib.parse import urlparse, urljoin
+from typing import Any, Dict, Optional
+from urllib.parse import urlparse
 
 import scrapy
-from scrapy.loader import ItemLoader
 
+from ...config.portals import get_active_idox_urls
 from ...items.application import PlanningApplicationItem
 from ...items.document import DocumentItem
-from ...config.portals import get_active_idox_urls
 
 
 class IdoxSpider(scrapy.Spider):
     """
     Spider for IDOX-based planning portals.
 
-    Targets residential/householder applications and extracts
-    planning drawing documents for PDF download.
+    Existing filtering pipelines remain enabled for other IDOX councils.
+    The City of London local test bypasses those filters and exports all PDFs.
 
     Usage:
         scrapy crawl idox -a days_back=30
@@ -38,17 +37,25 @@ class IdoxSpider(scrapy.Spider):
     name = "idox"
 
     custom_settings = {
-        "CONCURRENT_REQUESTS": 8,
-        "CONCURRENT_REQUESTS_PER_DOMAIN": 4,
-        "DOWNLOAD_DELAY": 1.0,
+        "USER_AGENT": "planning-scraper/0.1",
+        "CONCURRENT_REQUESTS": 2,
+        "CONCURRENT_REQUESTS_PER_DOMAIN": 2,
+        "DOWNLOAD_DELAY": 3.0,
+        "RANDOMIZE_DOWNLOAD_DELAY": False,
+        "ROBOTSTXT_OBEY": True,
         "COOKIES_ENABLED": True,
         "RETRY_ENABLED": True,
         "RETRY_TIMES": 3,
         "AUTOTHROTTLE_ENABLED": True,
-        "AUTOTHROTTLE_START_DELAY": 1.0,
-        "AUTOTHROTTLE_MAX_DELAY": 5.0,
-        "AUTOTHROTTLE_TARGET_CONCURRENCY": 2.0,
+        "AUTOTHROTTLE_START_DELAY": 3.0,
+        "AUTOTHROTTLE_MAX_DELAY": 15.0,
+        "AUTOTHROTTLE_TARGET_CONCURRENCY": 1.0,
         "DOWNLOAD_TIMEOUT": 60,
+        "PROXY_ENABLED": False,
+        "DOWNLOADER_MIDDLEWARES": {
+            "planning_scraper.middlewares.proxy.ProxyMiddleware": None,
+            "scrapy.downloadermiddlewares.httpproxy.HttpProxyMiddleware": None,
+        },
     }
 
     def __init__(
@@ -58,6 +65,7 @@ class IdoxSpider(scrapy.Spider):
         end_date: Optional[str] = None,
         region: Optional[str] = None,
         council: Optional[str] = None,
+        max_applications: Optional[int] = None,
         *args,
         **kwargs,
     ):
@@ -65,7 +73,18 @@ class IdoxSpider(scrapy.Spider):
 
         # Store filters
         self.region = region
-        self.council = council
+        self.council = council.lower().replace("-", "_").replace(" ", "_") if council else None
+        self.max_applications = (
+            int(max_applications) if max_applications is not None else None
+        )
+        if self.max_applications is not None and self.max_applications < 1:
+            raise ValueError("max_applications must be greater than zero")
+        self.applications_scheduled = 0
+        self.applications_processed = 0
+        self.is_city_of_london_test = self.council == "city_of_london"
+        self.skip_application_filters = self.is_city_of_london_test
+        self.skip_document_filter = self.is_city_of_london_test
+        self.local_output_root = "output"
 
         # Get URLs based on region/council filter
         self.portal_urls = get_active_idox_urls(region=self.region, council=self.council)
@@ -104,10 +123,13 @@ class IdoxSpider(scrapy.Spider):
         self.logger.info(f"  Region: {self.region or 'all'}")
         self.logger.info(f"  Council: {self.council or 'all'}")
         self.logger.info(f"  Date Range: {self.start_date} to {self.end_date}")
+        self.logger.info(
+            f"  Maximum Applications: {self.max_applications or 'unlimited'}"
+        )
         self.logger.info(f"  Target Councils: {len(self.portal_urls)}")
-        self.logger.info(f"  Concurrent Requests: {self.custom_settings.get('CONCURRENT_REQUESTS', 8)}")
-        self.logger.info(f"  Download Delay: {self.custom_settings.get('DOWNLOAD_DELAY', 1.0)}s")
-        self.logger.info(f"  Autothrottle: ENABLED")
+        self.logger.info(f"  Concurrent Requests: {self.custom_settings.get('CONCURRENT_REQUESTS', 2)}")
+        self.logger.info(f"  Download Delay: {self.custom_settings.get('DOWNLOAD_DELAY', 3.0)}s")
+        self.logger.info("  Autothrottle: ENABLED")
         self.logger.info("=" * 60)
         self.logger.info("")
         self.logger.info("Target councils:")
@@ -130,12 +152,19 @@ class IdoxSpider(scrapy.Spider):
                 cb_kwargs={"council_name": council_name, "base_url": url},
                 dont_filter=True,
                 meta={"council_name": council_name},
+                errback=self.log_request_error,
             )
 
     def _extract_council_name(self, url: str) -> str:
         """Extract council name from URL."""
+        if self.council:
+            return self.council
+
         parsed = urlparse(url)
         domain = parsed.netloc
+
+        if "cityoflondon.gov.uk" in domain:
+            return "city_of_london"
 
         # Remove common prefixes and suffixes
         for prefix in [
@@ -190,6 +219,7 @@ class IdoxSpider(scrapy.Spider):
             cb_kwargs={"council_name": council_name, "base_url": base_url},
             dont_filter=True,
             meta={"council_name": council_name},
+            errback=self.log_request_error,
         )
 
     def parse_search_results(self, response, council_name: str, base_url: str):
@@ -205,10 +235,17 @@ class IdoxSpider(scrapy.Spider):
             return
 
         for result in results:
+            if (
+                self.max_applications is not None
+                and self.applications_scheduled >= self.max_applications
+            ):
+                break
+
             app_url = result.css("a::attr(href)").get()
             if not app_url:
                 continue
 
+            self.applications_scheduled += 1
             self.stats["applications_found"] += 1
 
             # Extract basic info from search results
@@ -236,23 +273,70 @@ class IdoxSpider(scrapy.Spider):
                     "base_url": base_url,
                 },
                 meta={"council_name": council_name},
+                errback=self.handle_application_request_error,
             )
 
-        # Follow pagination
+        # Stop pagination as soon as the requested application cap is scheduled.
         next_page = response.css("a.next::attr(href)").get()
-        if next_page:
+        if next_page and (
+            self.max_applications is None
+            or self.applications_scheduled < self.max_applications
+        ):
             self.logger.debug(f"Following next page for {council_name}")
             yield scrapy.Request(
                 url=response.urljoin(next_page),
                 callback=self.parse_search_results,
                 cb_kwargs={"council_name": council_name, "base_url": base_url},
                 meta={"council_name": council_name},
+                errback=self.log_request_error,
             )
+
+    def log_request_error(self, failure):
+        """Log a failed search or pagination request without retrying around restrictions."""
+        self.logger.error(
+            "Request failed for %s: %s",
+            failure.request.url,
+            failure.value,
+        )
+
+    def handle_application_request_error(self, failure):
+        """Keep a failed application request visible in the CSV outputs."""
+        request = failure.request
+        app_data = request.cb_kwargs["app_data"]
+        self.logger.error(
+            "Application request failed for %s: %s",
+            request.url,
+            failure.value,
+        )
+        self.applications_processed += 1
+        if self.crawler:
+            self.crawler.stats.inc_value("idox/applications_processed")
+        yield self._create_application_item(app_data)
+        yield self._missing_documents_item(
+            app_data, request.url, "application_request_failed"
+        )
+
+    def handle_documents_request_error(self, failure):
+        """Export application metadata when a detail or documents tab request fails."""
+        request = failure.request
+        app_data = request.cb_kwargs["app_data"]
+        self.logger.error(
+            "Documents request failed for %s: %s",
+            app_data.get("application_reference") or request.url,
+            failure.value,
+        )
+        yield self._create_application_item(app_data)
+        yield self._missing_documents_item(
+            app_data, request.url, "documents_request_failed"
+        )
 
     def parse_application_summary(
         self, response, app_data: Dict[str, Any], council_name: str, base_url: str
     ):
         """Parse the application summary page."""
+        self.applications_processed += 1
+        if self.crawler:
+            self.crawler.stats.inc_value("idox/applications_processed")
         # Field mappings for summary table
         field_mapping = {
             "Reference": "application_reference",
@@ -328,13 +412,14 @@ class IdoxSpider(scrapy.Spider):
                         "council_name": council_name,
                     },
                     meta={"council_name": council_name},
+                    errback=self.handle_documents_request_error,
                 )
             else:
                 self.logger.warning(
                     f"No further info or documents tab for {app_data.get('application_reference')}"
                 )
-                # Yield application without documents
                 yield self._create_application_item(app_data)
+                yield self._missing_documents_item(app_data, response.url, "documents_tab_missing")
 
     def parse_further_info(
         self, response, app_data: Dict[str, Any], council_name: str, base_url: str
@@ -381,6 +466,7 @@ class IdoxSpider(scrapy.Spider):
                     "council_name": council_name,
                 },
                 meta={"council_name": council_name},
+                errback=self.handle_documents_request_error,
             )
         else:
             # Log that we couldn't find documents tab
@@ -388,8 +474,8 @@ class IdoxSpider(scrapy.Spider):
                 f"No documents tab found for {app_data.get('application_reference')} - "
                 f"URL: {response.url}"
             )
-            # Yield application without documents
             yield self._create_application_item(app_data)
+            yield self._missing_documents_item(app_data, response.url, "documents_tab_missing")
 
     def parse_documents_tab(
         self, response, app_data: Dict[str, Any], council_name: str
@@ -474,7 +560,8 @@ class IdoxSpider(scrapy.Spider):
         if documents_found > 0:
             self.logger.info(f"Found {documents_found} documents for {app_ref}")
         else:
-            self.logger.debug(f"No documents found for {app_ref} at {response.url}")
+            self.logger.warning(f"No PDF documents found for {app_ref} at {response.url}")
+            yield self._missing_documents_item(app_data, response.url, "no_documents")
 
     def _extract_document_from_row(
         self, row, app_data: Dict[str, Any], response
@@ -502,6 +589,36 @@ class IdoxSpider(scrapy.Spider):
         if not doc_name:
             doc_name = self._extract_filename_from_url(doc_url)
 
+        doc_type = ""
+        headers = row.xpath("ancestor::table[1]//tr[1]/*[self::th or self::td]")
+        cells = row.xpath("./td")
+        for index, header in enumerate(headers):
+            header_text = header.xpath("normalize-space(string(.))").get("").lower()
+            if "type" in header_text and index < len(cells):
+                doc_type = cells[index].xpath("normalize-space(string(.))").get("")
+                break
+
+        for cell in row.xpath(".//td"):
+            if doc_type:
+                break
+            label = " ".join(
+                [
+                    cell.attrib.get("data-label", ""),
+                    cell.attrib.get("headers", ""),
+                    cell.attrib.get("class", ""),
+                ]
+            ).lower()
+            if "type" in label:
+                doc_type = cell.xpath("normalize-space(string(.))").get("")
+                break
+
+        description = (
+            row.xpath(".//*[contains(@class, 'description')]/@data-description").get()
+            or row.xpath(".//*[contains(@class, 'description')]/text()").get()
+            or row.xpath(".//td[contains(@class, 'description')]//text()").get()
+            or ""
+        ).strip()
+
         # Skip non-PDF documents if URL doesn't look like a PDF
         if not self._is_likely_pdf(doc_url, doc_name):
             return None
@@ -511,7 +628,22 @@ class IdoxSpider(scrapy.Spider):
             council_name=app_data.get("council_name"),
             document_url=response.urljoin(doc_url),
             filename=doc_name,
+            document_title=doc_name,
+            description=description,
+            document_type=doc_type,
+            download_status="pending",
             source_url=response.url,
+        )
+
+    def _missing_documents_item(
+        self, app_data: Dict[str, Any], source_url: str, status: str
+    ) -> DocumentItem:
+        """Create a CSV-visible document record when no PDF links are available."""
+        return DocumentItem(
+            application_reference=app_data.get("application_reference"),
+            council_name=app_data.get("council_name"),
+            source_url=source_url,
+            download_status=status,
         )
 
     def _is_likely_pdf(self, url: str, filename: str) -> bool:

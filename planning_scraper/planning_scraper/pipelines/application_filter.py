@@ -62,6 +62,9 @@ class ApplicationFilterPipeline:
         if not isinstance(item, PlanningApplicationItem):
             return item
 
+        if getattr(spider, "skip_application_filters", False):
+            return item
+
         self.stats["total_applications"] += 1
 
         application_type = item.get("application_type", "")

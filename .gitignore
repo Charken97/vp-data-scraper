@@ -19,6 +19,9 @@ legacy-code/utils/BasicCompanyDataAsOneFile-2025-03-01.csv
 
 # Runtime logs
 planning_scraper/logs/runs/
+planning_scraper/output/
+planning_scraper/input/solar_pdfs/*.pdf
+planning_scraper/input/solar_pdfs/**/*.pdf
 
 # Claude Code Remote session data
 **/Claude-Code-Remote/

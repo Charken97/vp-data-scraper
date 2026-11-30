@@ -1,22 +1,13 @@
-"""
-PDF Download Pipeline - downloads matching PDF documents.
-
-This pipeline runs after DocumentFilterPipeline (priority 200).
-Downloads PDFs to temporary storage for compression and S3 upload.
-
-Uses Scrapy's downloader to maintain session cookies.
-"""
+"""Download PDF documents to temporary storage or a local application folder."""
 
 import logging
-import tempfile
 import os
-from pathlib import Path
+import re
+import tempfile
 from typing import Optional
-from urllib.parse import urlparse
 
 from scrapy import Request
 from scrapy.http import Response
-from scrapy.exceptions import DropItem
 from twisted.internet import defer
 
 from ..items.document import DocumentItem
@@ -25,9 +16,9 @@ from ..utils.text_cleaner import clean_filename
 
 class PDFDownloadPipeline:
     """
-    Pipeline that downloads PDF documents to temporary storage.
+    Pipeline that downloads PDF documents using Scrapy's downloader.
 
-    Uses Scrapy's downloader to maintain cookies and session state.
+    A City of London test run stores files under output/city_of_london/pdfs.
     """
 
     # Maximum file size to download (100MB)
@@ -43,6 +34,8 @@ class PDFDownloadPipeline:
 
     def __init__(self, temp_dir: Optional[str] = None):
         self.temp_dir = temp_dir
+        self.output_dir = None
+        self.download_all_pdfs = False
         self.logger = logging.getLogger(__name__)
         self.crawler = None
         self.stats = {
@@ -58,29 +51,50 @@ class PDFDownloadPipeline:
         temp_dir = crawler.settings.get("PDF_TEMP_DIR")
         pipeline = cls(temp_dir=temp_dir)
         pipeline.crawler = crawler
+        pipeline.output_dir = crawler.settings.get("PDF_OUTPUT_DIR")
+        pipeline.download_all_pdfs = crawler.settings.getbool("DOWNLOAD_ALL_PDFS", False)
         return pipeline
 
     def open_spider(self, spider):
         """Create temp directory when spider opens."""
-        if self.temp_dir:
+        if getattr(spider, "is_city_of_london_test", False):
+            self.output_dir = getattr(spider, "local_output_root", "output")
+            self.download_all_pdfs = True
+
+        if self.output_dir:
+            os.makedirs(self.output_dir, exist_ok=True)
+            self.logger.info(f"PDF output directory: {self.output_dir}")
+        elif self.temp_dir:
             os.makedirs(self.temp_dir, exist_ok=True)
         else:
             self.temp_dir = tempfile.mkdtemp(prefix="planning_pdfs_")
-        self.logger.info(f"PDF temp directory: {self.temp_dir}")
+            self.logger.info(f"PDF temp directory: {self.temp_dir}")
 
     @defer.inlineCallbacks
     def process_item(self, item, spider):
         """
         Download a PDF document using Scrapy's downloader.
 
-        Only processes DocumentItems that passed the filter.
+        Other spiders retain the existing drawing-filter behavior.
         """
         # Only process DocumentItems
         if not isinstance(item, DocumentItem):
             return item
 
+        if getattr(spider, "is_city_of_london_test", False) and not item.get(
+            "matches_pattern"
+        ):
+            return item
+
         # Only process items that passed the document filter
-        if not item.get("matches_pattern"):
+        if not item.get("matches_pattern") and not self.download_all_pdfs:
+            return item
+        if item.get("download_status") in {
+            "no_documents",
+            "documents_tab_missing",
+            "application_request_failed",
+            "documents_request_failed",
+        }:
             return item
 
         self.stats["total_downloads"] += 1
@@ -99,7 +113,7 @@ class PDFDownloadPipeline:
                 callback=lambda r: r,  # Dummy callback
                 dont_filter=True,
                 meta={
-                    "download_timeout": 300,
+                    "download_timeout": self.crawler.settings.getint("DOWNLOAD_TIMEOUT", 60),
                     "handle_httpstatus_list": [200, 404, 403, 500],
                 },
                 headers={
@@ -127,7 +141,7 @@ class PDFDownloadPipeline:
                     )
                 else:
                     item["download_status"] = "failed"
-                    item["download_error"] = "Failed to save file"
+                    item["download_error"] = item.get("download_error") or "Failed to save file"
                     self.stats["failed"] += 1
             else:
                 item["download_status"] = "failed"
@@ -150,14 +164,14 @@ class PDFDownloadPipeline:
 
     def _save_response(self, response: Response, item: DocumentItem) -> Optional[str]:
         """
-        Save response body to a temporary file.
+        Save and validate the response body as a PDF.
 
         Args:
             response: Scrapy response object
             item: DocumentItem with metadata
 
         Returns:
-            Path to saved file or None on failure
+            Local path or None on failure
         """
         # Check content type
         content_type = response.headers.get(b"Content-Type", b"").decode()
@@ -170,21 +184,37 @@ class PDFDownloadPipeline:
             self.logger.warning(
                 f"File too large: {body_size} bytes for {item.get('filename')}"
             )
+            item["download_error"] = "PDF exceeds the 100 MB size limit"
             return None
 
         if body_size == 0:
             self.logger.warning(f"Empty response for {item.get('filename')}")
+            item["download_error"] = "Empty response body"
             return None
 
-        # Generate temp filename
+        # IDOX document endpoints sometimes return an HTML error page with HTTP 200.
+        if content_type == "text/html" or b"%PDF-" not in response.body[:1024]:
+            self.logger.warning(f"Invalid PDF response for {item.get('filename')}")
+            item["download_error"] = "Response is not a valid PDF"
+            return None
+
+        # Generate a safe filename and preserve the original document extension.
         filename = clean_filename(item.get("filename", "document.pdf"))
         if not filename:
             filename = "document.pdf"
         if not filename.lower().endswith(".pdf"):
             filename += ".pdf"
 
-        # Add unique prefix to avoid collisions
-        temp_path = os.path.join(self.temp_dir, f"{os.getpid()}_{filename}")
+        if self.output_dir:
+            council = clean_filename(item.get("council_name", "unknown")) or "unknown"
+            app_ref = self._safe_path_component(
+                item.get("application_reference", "unknown")
+            )
+            target_dir = os.path.join(self.output_dir, council, "pdfs", app_ref)
+            os.makedirs(target_dir, exist_ok=True)
+            temp_path = os.path.join(target_dir, filename)
+        else:
+            temp_path = os.path.join(self.temp_dir, f"{os.getpid()}_{filename}")
 
         # Handle duplicate filenames
         counter = 1
@@ -202,6 +232,14 @@ class PDFDownloadPipeline:
         except Exception as e:
             self.logger.error(f"Failed to write file {temp_path}: {e}")
             return None
+
+    @staticmethod
+    def _safe_path_component(value: Optional[str]) -> str:
+        """Replace filesystem separators and reserved characters in an application reference."""
+        value = str(value or "unknown").strip()
+        value = re.sub(r'[<>:"/\\|?*]', "_", value)
+        value = re.sub(r"\s+", "_", value).strip(" ._")
+        return value or "unknown"
 
     def close_spider(self, spider):
         """Log statistics when spider closes."""

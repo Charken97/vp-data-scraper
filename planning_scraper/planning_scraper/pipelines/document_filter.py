@@ -11,11 +11,12 @@ complete before processing the document.
 """
 
 import logging
+
 from scrapy.exceptions import DropItem
-from twisted.internet.defer import Deferred
 
 from ..items.document import DocumentItem
 from ..services.pdf_filter import DrawingPatternMatcher
+from ..services.solar_document_filter import SolarDocumentFilter
 
 
 class DocumentFilterPipeline:
@@ -38,8 +39,9 @@ class DocumentFilterPipeline:
     - Decision notices
     """
 
-    def __init__(self):
+    def __init__(self, solar_filter=None):
         self.matcher = DrawingPatternMatcher()
+        self.solar_filter = solar_filter or SolarDocumentFilter()
         self.logger = logging.getLogger(__name__)
         self.stats = {
             "total_documents": 0,
@@ -53,7 +55,17 @@ class DocumentFilterPipeline:
     @classmethod
     def from_crawler(cls, crawler):
         """Create pipeline instance from crawler."""
-        pipeline = cls()
+        settings = crawler.settings
+        pipeline = cls(
+            solar_filter=SolarDocumentFilter(
+                direct_keywords=settings.getlist("SOLAR_DIRECT_KEYWORDS") or None,
+                potential_document_types=settings.getlist(
+                    "SOLAR_POTENTIAL_DOCUMENT_TYPES"
+                )
+                or None,
+                excluded_terms=settings.getlist("SOLAR_EXCLUDED_TERMS") or None,
+            )
+        )
         pipeline.crawler = crawler
         return pipeline
 
@@ -68,6 +80,10 @@ class DocumentFilterPipeline:
         """
         # Only filter DocumentItems
         if not isinstance(item, DocumentItem):
+            return item
+
+        if getattr(spider, "skip_document_filter", False):
+            self._apply_solar_filter(item, spider)
             return item
 
         self.stats["total_documents"] += 1
@@ -183,6 +199,39 @@ class DocumentFilterPipeline:
         )
 
         raise DropItem(f"Non-drawing document dropped: {filename}")
+
+    def _apply_solar_filter(self, item, spider):
+        """Classify City test documents while keeping exclusions in the CSV inventory."""
+        assessment = self.solar_filter.assess(
+            title=item.get("document_title") or item.get("filename"),
+            description=item.get("description"),
+            document_type=item.get("document_type"),
+        )
+        item["solar_relevance"] = assessment.classification
+        item["selection_reason"] = assessment.reason
+        item["matches_pattern"] = assessment.is_relevant
+
+        if assessment.is_relevant:
+            key = self._document_key(item)
+            seen = getattr(spider, "_solar_document_keys", set())
+            if key in seen:
+                item["solar_relevance"] = "duplicate"
+                item["selection_reason"] = "Duplicate of an earlier document for this application"
+                item["matches_pattern"] = False
+            else:
+                seen.add(key)
+                spider._solar_document_keys = seen
+
+    @staticmethod
+    def _document_key(item):
+        """Create an application-scoped key for duplicate solar document links."""
+        app_ref = (item.get("application_reference") or "").casefold().strip()
+        document_url = (item.get("document_url") or "").casefold().strip()
+        if document_url:
+            return app_ref, document_url
+        title = (item.get("document_title") or item.get("filename") or "").casefold().strip()
+        doc_type = (item.get("document_type") or "").casefold().strip()
+        return app_ref, title, doc_type
 
     def close_spider(self, spider):
         """Log statistics when spider closes."""

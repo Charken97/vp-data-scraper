@@ -30,7 +30,7 @@ A Scrapy-based web scraper that extracts planning applications and PDF documents
 cd planning_scraper
 
 # Install dependencies
-uv sync --dev
+uv sync --extra dev
 
 # Install Playwright browsers (if using Camden spider)
 playwright install chromium
@@ -85,6 +85,85 @@ uv run scrapy crawl idox -a start_date=01/01/2025 -a end_date=31/01/2025
 # Run Camden-specific spider (bypasses filters, downloads all documents)
 uv run scrapy crawl camden
 ```
+
+#### City of London local test
+
+The IDOX spider accepts `-a max_applications=5` and writes City of London
+application and document CSVs plus PDF files under
+`planning_scraper/output/city_of_london/`. The City test bypasses application
+and drawing filters, while the other IDOX councils retain the existing filter
+pipelines.
+
+The City of London portal's published `robots.txt` currently disallows all
+paths (`Disallow: /`). The IDOX spider respects `robots.txt`, so do not run the
+live test unless the portal changes this rule or explicitly authorizes access.
+The scraper does not bypass this restriction.
+
+With authorization to crawl, run from `planning_scraper/`:
+
+```bash
+uv run scrapy crawl idox -a council=city_of_london \
+  -a start_date=01/01/2025 -a end_date=31/12/2025 \
+  -a max_applications=5
+```
+
+#### Offline solar-document prototype
+
+The sample fixture and demo use simulated application records and locally
+generated PDFs only. They make no requests to the planning portal:
+
+```bash
+cd planning_scraper
+uv run python -m planning_scraper.services.solar_offline_demo
+uv run pytest tests/ -q
+```
+
+By default the demo writes its CSV and generated PDFs under
+`planning_scraper/output/solar_offline_demo/city_of_london/`.
+
+#### Analyse authorised local solar PDFs
+
+Place PDFs obtained through an authorised route in
+`planning_scraper/input/solar_pdfs/` (subfolders are searched too), then run:
+
+```bash
+cd planning_scraper
+uv run python -m planning_scraper.services.solar_pdf_analyzer
+```
+
+Findings are written to `planning_scraper/output/solar_pdf_analysis.csv`.
+Override the source or CSV destination with `--input-dir` and `--output-csv`.
+The analyzer distinguishes solar PV, solar thermal, shading, and solar gain;
+capacity is recorded only when an explicit kWp/MWp value appears in PV text.
+Image-only pages are flagged for OCR review; no OCR is included.
+The analyzer uses installed `pypdf` or `pdftotext` when available. If neither
+exists, its built-in fallback handles basic uncompressed/Flate PDF text but not
+all font encodings or complex PDF layouts; empty or misleading extraction
+results should be reviewed against the source document.
+
+#### Prioritise unreadable pages and summarise applications
+
+Assess page-level OCR priority from the local PDFs without running OCR:
+
+```bash
+uv run python -m planning_scraper.services.solar_ocr_assessment
+```
+
+The page report is written to
+`planning_scraper/output/solar_ocr_assessment.csv`. It uses page text, image
+presence, nearby section headings, and page layout to identify candidate pages;
+priority is only a review aid and does not establish solar content.
+
+Consolidate the existing findings into one row per planning application:
+
+```bash
+uv run python -m planning_scraper.services.solar_application_summary
+```
+
+The output is `planning_scraper/output/solar_application_summaries.csv`.
+Explicitly extracted values include their source document/page in the evidence
+columns and supporting text. Planning permission alone is not treated as proof
+that solar PV has been installed.
 
 ### Command Line Reference
 

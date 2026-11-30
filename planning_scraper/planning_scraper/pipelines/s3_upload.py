@@ -66,6 +66,10 @@ class S3UploadPipeline:
 
     def open_spider(self, spider):
         """Initialize S3 client when spider opens."""
+        if getattr(spider, "is_city_of_london_test", False):
+            self.logger.info("S3 uploads disabled for the City of London local test")
+            return
+
         spider.logger.info("=" * 60)
         spider.logger.info("S3 CONFIGURATION")
         spider.logger.info("=" * 60)
@@ -106,6 +110,9 @@ class S3UploadPipeline:
         """
         # Only process DocumentItems
         if not isinstance(item, DocumentItem):
+            return item
+
+        if getattr(spider, "is_city_of_london_test", False):
             return item
 
         # Only process successfully downloaded items

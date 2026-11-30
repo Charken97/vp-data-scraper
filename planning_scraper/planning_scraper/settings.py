@@ -6,6 +6,7 @@ Settings can be overridden via environment variables or spider custom_settings.
 """
 
 import os
+
 from dotenv import load_dotenv
 
 # Load environment variables
@@ -131,6 +132,7 @@ ITEM_PIPELINES = {
     "planning_scraper.pipelines.pdf_compress.PDFCompressPipeline": 300,
     "planning_scraper.pipelines.s3_upload.S3UploadPipeline": 400,
     "planning_scraper.pipelines.supabase.SupabasePipeline": 500,
+    "planning_scraper.pipelines.csv_export.LocalCsvExportPipeline": 900,
 }
 
 # =============================================================================
@@ -184,6 +186,27 @@ LLM_FILTER_FALLBACK = os.environ.get("LLM_FILTER_FALLBACK", "permissive")  # 'pe
 LLM_FILTER_CACHE_TTL = int(os.environ.get("LLM_FILTER_CACHE_TTL", 86400))  # 24 hours
 LLM_FILTER_MIN_UNITS = int(os.environ.get("LLM_FILTER_MIN_UNITS", 1))
 LLM_FILTER_MAX_UNITS = int(os.environ.get("LLM_FILTER_MAX_UNITS", 30))
+
+# Solar document filter terms (used by the City of London local workflow)
+SOLAR_DIRECT_KEYWORDS = [
+    "solar",
+    "solar pv",
+    "photovoltaic",
+    "pv panels",
+    "solar array",
+]
+SOLAR_POTENTIAL_DOCUMENT_TYPES = [
+    "Energy Statement",
+    "Sustainability Statement",
+    "Renewable Energy Statement",
+    "Roof Plan",
+    "Design and Access Statement",
+]
+SOLAR_EXCLUDED_TERMS = [
+    "Solar shading",
+    "Solar gain",
+    "Solar control glazing",
+]
 
 # Approval Filter Settings
 APPROVAL_FILTER_ENABLED = os.environ.get("APPROVAL_FILTER_ENABLED", "true").lower() == "true"
